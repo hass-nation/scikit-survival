@@ -2175,3 +2175,41 @@ def test_pipeline_predict(breast_cancer, func):
     for s1, s2 in zip(tree_pred, pipe_pred):
         assert_array_almost_equal(s1.x, s2.x)
         assert_array_almost_equal(s1.y, s2.y)
+
+
+def test_deviance_ratio_ties():
+    rnd = np.random.RandomState(0)
+    n_samples = 200
+    X = rnd.randn(n_samples, 3)
+    time = np.ceil(3 * rnd.exponential(size=n_samples) * np.exp(-0.5 * X[:, 0]))
+    event = rnd.binomial(1, 0.7, size=n_samples).astype(bool)
+    y = Surv.from_arrays(event, time)
+
+    event_times, n_events = np.unique(time[event], return_counts=True)
+    assert (n_events > 1).any()
+
+    def log_likelihood(coef):
+        xw = np.dot(X, coef)
+        risk_sets = np.array([np.exp(xw[time >= t]).sum() for t in event_times])
+        return xw[event].sum() - np.sum(n_events * np.log(risk_sets))
+
+    loglik_saturated = -np.sum(n_events * np.log(n_events))
+    deviance_null = loglik_saturated - log_likelihood(np.zeros(3))
+
+    coxnet = CoxnetSurvivalAnalysis(l1_ratio=1.0).fit(X, y)
+    expected = [1.0 - (loglik_saturated - log_likelihood(coef)) / deviance_null for coef in coxnet.coef_.T]
+
+    assert_array_almost_equal(coxnet.coef_[:, 0], np.zeros(3))
+    assert_array_almost_equal(coxnet.deviance_ratio_, expected)
+
+
+@pytest.mark.parametrize("n_samples", [49, 50])
+def test_deviance_ratio_all_events_at_same_time(n_samples):
+    X = np.random.RandomState(0).randn(n_samples, 3)
+    y = Surv.from_arrays(np.ones(n_samples, dtype=bool), np.ones(n_samples))
+
+    coxnet = CoxnetSurvivalAnalysis(alphas=[0.1, 0.01])
+    with pytest.warns(UserWarning, match="all coefficients are zero"):
+        coxnet.fit(X, y)
+
+    assert_array_almost_equal(coxnet.deviance_ratio_, np.zeros(2))

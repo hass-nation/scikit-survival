@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cmath>
 #include <iostream>
+#include <limits>
 
 #include "constants.h"
 #include "data.h"
@@ -71,19 +72,32 @@ typename Coxnet<T, S, U>::Scalar
 Coxnet<T, S, U>::null_deviance (
     Scalar *out_loglik_saturated)
 {
+    const S &time = m_data.time();
     const U &event = m_data.event();
-    Scalar norm_factor {1.0 / m_data.n_samples()};
-    Index n_events {0};
+    const Index n_samples {m_data.n_samples()};
+    const Scalar norm_factor {1.0 / n_samples};
     Scalar out_loglik_null {0};
 
-    for (Index i = 0; i < m_data.n_samples(); ++i) {
-        if (event[i] != 0) {
-            out_loglik_null -= norm_factor * std::log((i + 1) * norm_factor);
-            n_events++;
+    (*out_loglik_saturated) = 0;
+
+    /* iterate time in descending order, samples with tied times share the same risk set */
+    Index i {0};
+    while (i < n_samples) {
+        const Scalar ti {time[i]};
+        Index n_events {0};
+        while (i < n_samples && ti == time[i]) {
+            if (event[i] != 0) {
+                n_events++;
+            }
+            i++;
+        }
+
+        if (n_events > 0) {
+            const Scalar weight {n_events * norm_factor};
+            out_loglik_null -= weight * std::log(i * norm_factor);
+            (*out_loglik_saturated) -= weight * std::log(weight);
         }
     }
-
-    (*out_loglik_saturated) = - n_events * norm_factor * std::log(norm_factor);
 
     return (*out_loglik_saturated) - out_loglik_null;
 }
@@ -207,7 +221,11 @@ void Coxnet<T, S, U>::fit(
     m_params.init();
     update();
     deviance_null = null_deviance(&loglik_saturated);
-    m_params.eps *= deviance_null;
+    /* null deviance is zero if all samples experience an event at the same time */
+    const bool has_deviance {deviance_null > std::numeric_limits<Scalar>::epsilon()};
+    if (has_deviance) {
+        m_params.eps *= deviance_null;
+    }
 
     VectorType inverse_penalty = m_data.penalty_factor().unaryExpr(
             [] (Scalar x) {
@@ -247,7 +265,7 @@ void Coxnet<T, S, U>::fit(
 
         final_alphas[i] = alpha;
         coef_path.col(i) = m_params.coef_x;
-        dev_ratio_path[i] = 1. - (loglik_saturated - log_likelihood()) / deviance_null;
+        dev_ratio_path[i] = has_deviance ? 1. - (loglik_saturated - log_likelihood()) / deviance_null : 0.;
 
         if (i >= Constants<Scalar>::MIN_ALPHAS()) {
             /* abort if change in deviance ratio was small, compared to previous (larger) alpha */
