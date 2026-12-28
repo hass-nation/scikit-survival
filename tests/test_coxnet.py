@@ -1335,6 +1335,24 @@ class TestCoxnetBaselineModel:
                 assert_array_almost_equal(out_1, out_2, 5, err_msg=f"alphas[{k}] {i}() mismatch")
 
 
+@pytest.mark.parametrize("fn", ["predict_survival_function", "predict_cumulative_hazard_function"])
+def test_baseline_model_normalize(breast_cancer, fn):
+    X, y = breast_cancer
+    X_scaled = X - X.mean()
+    X_scaled /= np.linalg.norm(X_scaled, axis=0)
+
+    params = {"fit_baseline_model": True, "alpha_min_ratio": 0.001, "n_alphas": 23}
+    coxnet_1 = CoxnetSurvivalAnalysis(normalize=True, **params).fit(X, y)
+    coxnet_2 = CoxnetSurvivalAnalysis(normalize=False, **params).fit(X_scaled, y)
+
+    assert_array_almost_equal(coxnet_1.alphas_, coxnet_2.alphas_)
+
+    for a_1, a_2 in zip(coxnet_1.alphas_, coxnet_2.alphas_):
+        pred_1 = getattr(coxnet_1, fn)(X, alpha=a_1, return_array=True)
+        pred_2 = getattr(coxnet_2, fn)(X_scaled, alpha=a_2, return_array=True)
+        assert_array_almost_equal(pred_1, pred_2, err_msg=f"alpha={a_1}")
+
+
 class TestCoxnetSurvivalAnalysis:
     def _fit(self, **kwargs):
         x, y = CoxnetCases.get_example()

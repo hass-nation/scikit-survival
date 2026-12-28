@@ -316,15 +316,16 @@ class CoxnetSurvivalAnalysis(BaseEstimator, SurvivalAnalysisMixin):
                 stacklevel=2,
             )
 
-        coef /= X_scale[:, np.newaxis]
-
         if self.fit_baseline_model:
+            # X has already been scaled by X_scale, therefore use coefficients on the same scale
             predictions = np.dot(X, coef)
             self._baseline_models = tuple(
                 BreslowEstimator().fit(predictions[:, i], event_num, time) for i in range(coef.shape[1])
             )
         else:
             self._baseline_models = None
+
+        coef /= X_scale[:, np.newaxis]
 
         self.alphas_ = alphas
         self.alpha_min_ratio_ = alpha_min_ratio
